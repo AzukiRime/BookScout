@@ -1,0 +1,11 @@
+.mc-game
+__pycache__/
+*.py[cod]
+*.class
+*.jar
+*.zip
+*.log
+/.idea/
+/.vscode/
+/build/
+/run/

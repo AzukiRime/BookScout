@@ -1,0 +1,19 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+[[mods]]
+modId="bookscout"
+version="1.0.0"
+displayName="BookScout · 自动刷附魔书"
+description='''Search registered enchantments and reroll trades with Retraining.'''
+[[dependencies.bookscout]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1,1.21.2)"
+side="CLIENT"
+[[dependencies.bookscout]]
+modId="retraining"
+type="required"
+versionRange="[2.0.0,2.1)"
+ordering="AFTER"
+side="CLIENT"
