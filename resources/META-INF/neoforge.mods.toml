@@ -3,9 +3,11 @@ loaderVersion="[4,)"
 license="MIT"
 [[mods]]
 modId="bookscout"
-version="1.1.0"
+version="1.2.0"
 displayName="BookScout · 自动刷附魔书"
 description='''Search registered enchantments and reroll trades with Retraining.'''
+[[mixins]]
+config="bookscout.mixins.json"
 [[dependencies.bookscout]]
 modId="minecraft"
 type="required"

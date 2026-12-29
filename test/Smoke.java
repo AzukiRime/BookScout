@@ -21,14 +21,21 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.resources.ResourceLocation;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Mod("booktest")
 public class Smoke {
-    int phase, age, rolls, time;
+    int phase, age, time;
     Minecraft mc;
     MerchantScreen screen;
     MerchantOffers last;
     KeyMapping key;
+    final AtomicInteger resets = new AtomicInteger();
+    final AtomicInteger firstHit = new AtomicInteger();
+    volatile boolean tracking;
+    long started;
+    int before;
+    final int sample = Integer.getInteger("booktest.sample", 1000);
     public Smoke() { NeoForge.EVENT_BUS.addListener(this::tick); }
     void press(int keyCode) {
         var down = new ScreenEvent.KeyPressed.Pre(mc.screen,keyCode,0,0);
@@ -91,7 +98,20 @@ public class Smoke {
                 var id=mc.player.getUUID();
                 server.execute(()->{
                     var p=server.getPlayerList().getPlayer(id);
-                    var v=new Villager(EntityType.VILLAGER,p.serverLevel());
+                    var v=new Villager(EntityType.VILLAGER,p.serverLevel()) {
+                        @Override protected void updateTrades() {
+                            super.updateTrades();
+                            int roll = resets.incrementAndGet();
+                            if (!tracking) return;
+                            var ench=registryAccess().registryOrThrow(Registries.ENCHANTMENT)
+                                    .getHolder(ResourceLocation.parse("farmersdelight:backstabbing")).orElseThrow();
+                            for (var o : getOffers()) {
+                                var stored=o.getResult().get(DataComponents.STORED_ENCHANTMENTS);
+                                if(stored!=null && stored.getLevel(ench)>=2 && o.getCostA().is(Items.EMERALD)
+                                        && o.getCostA().getCount()<=10) firstHit.compareAndSet(0,roll);
+                            }
+                        }
+                    };
                     v.setVillagerData(v.getVillagerData().setProfession(VillagerProfession.LIBRARIAN));
                     v.moveTo(p.getX()+1,p.getY(),p.getZ());
                     v.setNoAi(true);
@@ -132,34 +152,39 @@ public class Smoke {
                 checkPrice();
                 next();
             } else if (phase==5 && age==18) {
-                if(screen.getMenu().getOffers()==last) throw new AssertionError("no response");
+                // A same-frame stop may cancel a queued local job before its first reset.
                 button("开始");
                 key.setKey(InputConstants.Type.KEYSYM.getOrCreate(86));
                 KeyMapping.resetMapping();
                 last=screen.getMenu().getOffers();
+                before=resets.get();
+                tracking=true;
                 press(86);
                 next();
             } else if(phase==6) {
                 var offers=screen.getMenu().getOffers();
-                if (last!=offers) { rolls++; last=offers; }
+                last=offers;
                 var ench=mc.level.registryAccess().registryOrThrow(Registries.ENCHANTMENT)
                        .getHolder(ResourceLocation.parse("farmersdelight:backstabbing")).orElseThrow();
                 for (var o : offers) {
                     var stored=o.getResult().get(DataComponents.STORED_ENCHANTMENTS);
                     if(stored!=null && stored.getLevel(ench)>=2 && o.getCostA().is(Items.EMERALD)
                             && o.getCostA().getCount()<=10) {
-                        System.out.println("BOOK_FOUND "+stored+" price "+o.getCostA().getCount()+" rolls "+rolls);
+                        tracking=false;
+                        if(resets.get()!=before && firstHit.get()!=resets.get()) throw new AssertionError("missed first matching roll");
+                        System.out.println("BOOK_FOUND "+stored+" price "+o.getCostA().getCount()+" rolls "+(resets.get()-before));
+                        before=resets.get();
                         next();break;
                     }
                 }
             } else if (phase==7 && age==16) {
                 button("开始");
-                if(last!=screen.getMenu().getOffers()) throw new AssertionError("overshot target");
+                if(last!=screen.getMenu().getOffers() || before!=resets.get()) throw new AssertionError("overshot target");
                 shot("hit");
                 press(86);
                 next();
             } else if (phase==8 && age==16) {
-                if(last!=screen.getMenu().getOffers()) throw new AssertionError("rerolled initial match");
+                if(last!=screen.getMenu().getOffers() || before!=resets.get()) throw new AssertionError("rerolled initial match");
                 button("开始");
                 button("选书").onPress();
                 if(!priceBox().getValue().equals("10")) throw new AssertionError("lost price");
@@ -168,14 +193,27 @@ public class Smoke {
                 EditBox box=(EditBox)mc.screen.children().stream().filter(EditBox.class::isInstance).findFirst().orElseThrow();
                 box.setValue("minecraft:mending");
                 button("minecraft").onPress();
+                before=resets.get();
+                started=System.nanoTime();
                 button("保存并开始").onPress();
-                button("停止");
                 next();
-            } else if (phase==9 && age==20) {
-                button("停止");
+            } else if (phase==9 && resets.get()-before>=sample) {
+                if (sample==1000 && mc.screen.children().stream().noneMatch(v -> v instanceof Button b &&
+                        b.getMessage().getString().contains("开始"))) return;
+                int n=resets.get()-before;
+                if(n>1000) throw new AssertionError("limit exceeded: "+n);
+                double elapsed=(System.nanoTime()-started)/1e9;
+                System.out.printf("BOOK_SPEED count=%d seconds=%.3f rate=%.1f/s%n",n,elapsed,n/elapsed);
+                if(sample<1000) press(86);
+                next();
+            } else if (phase==10 && age==10) {
+                button("开始");
+                press(86);
                 mc.player.closeContainer();
+                before=resets.get();
                 next();
-            } else if (phase==10 && age==8) {
+            } else if (phase==11 && age==10) {
+                if(resets.get()-before>1) throw new AssertionError("continued after closing");
                 mc.level.disconnect();
                 mc.disconnect();
                 System.out.println("BOOK_PASS");

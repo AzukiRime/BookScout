@@ -51,8 +51,10 @@ public final class BookScout {
     private boolean active, held, timedOut;
     private String status;
     private MerchantOffers sentFor;
+    private LocalBatch pending;
+    private boolean local;
     private int count, ticks, sentAt;
-    private static final int INTERVAL = 4, TIMEOUT = 120, LIMIT = 1000;
+    private static final int TIMEOUT = 120, LIMIT = 1000;
 
     public BookScout(IEventBus modBus) {
         modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(key));
@@ -63,6 +65,10 @@ public final class BookScout {
         bus.addListener(EventPriority.HIGHEST, this::keyUp);
         bus.addListener(this::mouse);
         bus.addListener(this::tick);
+        bus.addListener((ScreenEvent.Closing e) -> { if (e.getScreen() == screen) clear(); });
+        bus.addListener((RenderFrameEvent.Pre e) -> {
+            if (sentFor != null && (pending == null || pending.done)) pump();
+        });
         if (Files.isRegularFile(config)) {
             Properties p = new Properties();
             try (var reader = Files.newBufferedReader(config)) {
@@ -182,18 +188,28 @@ public final class BookScout {
     private void toggle() {
         if (timedOut) return;
         if (active) {
-            stop("已停止，共刷新 " + count + " 次");
+            if (pending != null) {
+                pending.cancel();
+                active = false;
+                status = null;
+                updateButton();
+            } else {
+                stop("已停止，共刷新 " + count + " 次");
+            }
         } else if (sentFor == null && target == null) {
             openPicker();
         } else if (sentFor == null) {
             count = 0;
             active = true;
-            sentAt = ticks - INTERVAL;
+            var server = Minecraft.getInstance().getSingleplayerServer();
+            local = server != null && !server.isPublished() && !Boolean.getBoolean("bookscout.serial");
             step();
         }
     }
 
     private void clear() {
+        if (pending != null) pending.cancel();
+        pending = null;
         active = held = timedOut = false;
         status = null;
         screen = null;
@@ -203,6 +219,11 @@ public final class BookScout {
     }
 
     private void tick(ClientTickEvent.Post event) {
+        ticks++;
+        pump();
+    }
+
+    private void pump() {
         if (screen == null) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null || mc.player.containerMenu != screen.getMenu()
@@ -210,7 +231,6 @@ public final class BookScout {
             clear();
             return;
         }
-        ticks++;
         if (mc.screen == screen && (active || sentFor != null)) step();
     }
 
@@ -221,14 +241,41 @@ public final class BookScout {
         return (a.is(Items.EMERALD) ? a.getCount() : 0) + (b.is(Items.EMERALD) ? b.getCount() : 0);
     }
 
+    static boolean matches(MerchantOffer trade, Holder<Enchantment> target, int minimum, int maxEmeralds) {
+        var stored = trade.getResult().get(DataComponents.STORED_ENCHANTMENTS);
+        if (stored == null || stored.getLevel(target) < minimum) return false;
+        if (maxEmeralds == 0) return true;
+        int price = emeraldCost(trade);
+        return price > 0 && price <= maxEmeralds;
+    }
+
+    static boolean emptySlots(MerchantMenu menu) {
+        return !menu.getSlot(0).hasItem() && !menu.getSlot(1).hasItem() && !menu.getSlot(2).hasItem()
+                && menu.getCarried().isEmpty();
+    }
+
     private void step() {
         MerchantMenu menu = screen.getMenu();
         MerchantOffers offers = menu.getOffers();
-        // A merchant-offers packet replaces the list, even if its contents are identical.
-        // Never send a second reset until the first result has been examined.
+        boolean expectMatch = false;
+        // A packet replaces the list even if its contents are identical. A local batch
+        // must also have finished on the server thread before reading its outcome.
         if (sentFor != null) {
-            if (sentFor == offers) {
+            boolean finished = pending != null && pending.done;
+            if (finished && pending.error != null) {
+                String error = pending.error;
+                sentFor = null;
+                pending = null;
+                timedOut = true;
+                stop(error);
+                return;
+            }
+            boolean waitingOnServer = pending != null && !finished;
+            boolean waitingOnPacket = sentFor == offers && !(finished && pending.rolls == 0);
+            if (waitingOnServer || waitingOnPacket) {
                 if (ticks - sentAt >= TIMEOUT) {
+                    if (pending != null) pending.cancel();
+                    pending = null;
                     sentFor = null;
                     timedOut = true;
                     stop("刷新超时，请重新打开交易界面");
@@ -236,37 +283,56 @@ public final class BookScout {
                 return;
             }
             sentFor = null;
-            updateButton();
-            if (!active) return;
+            if (pending != null) {
+                count += pending.rolls;
+                expectMatch = pending.matched;
+                pending = null;
+                if (!active) {
+                    stop("已停止，共刷新 " + count + " 次");
+                    return;
+                }
+            } else if (!active) {
+                updateButton();
+                return;
+            }
         }
         if (offers.isEmpty()) {
             stop("交易尚未加载，请稍后再试");
             return;
         }
         for (var trade : offers) {
+            if (!matches(trade, target, minimum, maxEmeralds)) continue;
             var stored = trade.getResult().get(DataComponents.STORED_ENCHANTMENTS);
-            if (stored == null || stored.getLevel(target) < minimum) continue;
             int price = emeraldCost(trade);
-            if (maxEmeralds > 0 && (price == 0 || price > maxEmeralds)) continue;
             stop("§a找到 " + target.value().description().getString() + " " + stored.getLevel(target)
                     + (price > 0 ? "，" + price + " 颗绿宝石" : "")
                     + "，刷新 " + count + " 次");
             Minecraft.getInstance().player.playSound(SoundEvents.PLAYER_LEVELUP, 0.55f, 1.25f);
             return;
         }
-        if (!CommonRetraining.isVillager || menu.getTraderXp() != 0 ||
+        if (expectMatch) {
+            timedOut = true;
+            stop("交易结果不同步，请重新打开交易界面");
+        } else if (!CommonRetraining.isVillager || menu.getTraderXp() != 0 ||
                 offers.stream().anyMatch(t -> t.getUses() > 0)) {
             stop("只能刷新未交易过的村民");
-        } else if (menu.getSlot(0).hasItem() || menu.getSlot(1).hasItem() || menu.getSlot(2).hasItem()
-                || !menu.getCarried().isEmpty()) {
+        } else if (!emptySlots(menu)) {
             stop("请先清空交易栏和鼠标上的物品");
         } else if (count >= LIMIT) {
             stop("已刷新 " + LIMIT + " 次，请检查该村民能否出售目标附魔");
-        } else if (ticks - sentAt >= INTERVAL) {
+        } else {
+            var mc = Minecraft.getInstance();
+            var server = mc.getSingleplayerServer();
             sentFor = offers;
             sentAt = ticks;
-            count++;
-            Services.PLATFORM.sendResetTradesMessage();
+            if (local && server != null && !server.isPublished()) {
+                pending = new LocalBatch(server, mc.player.getUUID(), menu.containerId, LIMIT - count,
+                        selected, minimum, maxEmeralds);
+                server.execute(pending);
+            } else {
+                count++;
+                Services.PLATFORM.sendResetTradesMessage();
+            }
             updateButton();
         }
     }

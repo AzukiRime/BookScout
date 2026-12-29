@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "bookscout.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["ServerPlayerMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

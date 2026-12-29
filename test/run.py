@@ -23,6 +23,8 @@ args=[s for s in meta["arguments"]["jvm"] if isinstance(s,str)]
 params=dict(natives_directory=(test/"natives").as_posix(),launcher_name="smoke",launcher_version="1",version_name="1.21.1",library_directory=lib.as_posix(),classpath_separator=";",classpath=";".join(p.as_posix() for p in libraries()))
 for k,v in params.items():args=[a.replace("$"+"{"+k+"}",v) for a in args]
 args=["-Xmx2400m","-Xms400m","-Dfile.encoding=UTF-8","-Duser.language=en","-Duser.country=US",*args,meta["mainClass"],"--username","BookTest","--version","1.21.1","--gameDir",test.as_posix(),"--assetsDir",(mc/"assets").as_posix(),"--assetIndex",meta["assetIndex"]["id"],"--uuid","0"*31+"1","--accessToken","0","--userType","legacy","--versionType","release","--width","854","--height","480",*meta["arguments"]["game"][-10:]]
+if "--serial" in sys.argv:
+    args[:0] = ["-Dbookscout.serial=true", "-Dbooktest.sample=30"]
 (test/"args.txt").write_text("\n".join('"'+a+'"' for a in args))
 with open(test/"console.log","w") as output:
     r=subprocess.run(["java","@args.txt"],cwd=test,stdout=output,stderr=subprocess.STDOUT,timeout=150)
