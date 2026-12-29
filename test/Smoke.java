@@ -12,6 +12,7 @@ import net.minecraft.world.*;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.npc.*;
 import net.minecraft.world.item.*;
+import net.minecraft.world.item.enchantment.EnchantmentInstance;
 import net.minecraft.world.item.trading.*;
 import net.minecraft.world.level.*;
 import net.minecraft.world.level.levelgen.*;
@@ -41,6 +42,32 @@ public class Smoke {
     }
     void shot(String name) {
         Screenshot.grab(mc.gameDirectory, name+".png", mc.getMainRenderTarget(), System.out::println);
+    }
+    EditBox priceBox() {
+        return mc.screen.children().stream().filter(EditBox.class::isInstance).map(EditBox.class::cast)
+                .filter(box -> box.getMessage().getString().contains("价格上限")).findFirst().orElseThrow();
+    }
+    void checkPrice() {
+        var ench=mc.level.registryAccess().registryOrThrow(Registries.ENCHANTMENT)
+                .getHolder(ResourceLocation.parse("farmersdelight:backstabbing")).orElseThrow();
+        var book=EnchantedBookItem.createForEnchantment(new EnchantmentInstance(ench,2));
+        var offers=screen.getMenu().getOffers();
+        offers.clear();
+        var discounted=new MerchantOffer(new ItemCost(Items.EMERALD,14),
+                java.util.Optional.of(new ItemCost(Items.BOOK,1)),book,12,1,0.05f);
+        discounted.setSpecialPriceDiff(-4);
+        offers.add(discounted);
+        press(67); button("开始");
+        offers.clear();
+        offers.add(new MerchantOffer(new ItemCost(Items.BOOK,1),
+                java.util.Optional.of(new ItemCost(Items.EMERALD,9)),book,12,1,0.05f));
+        press(67); button("开始");
+        offers.clear();
+        offers.add(new MerchantOffer(new ItemCost(Items.DIAMOND,1),book,12,1,0.05f));
+        discounted.setSpecialPriceDiff(-3);
+        offers.add(discounted);
+        press(67); button("停止"); press(67);
+        System.out.println("BOOK_PRICE_PASS discounted=10 second_slot=9 rejected=diamond,11");
     }
     void next() { System.out.println("BOOK_STEP "+phase+" completed"); phase++; age=0; }
     void tick(ClientTickEvent.Post event) {
@@ -79,7 +106,6 @@ public class Smoke {
             } else if (phase==2 && mc.screen instanceof MerchantScreen s && age>12) {
                 screen=s; last=s.getMenu().getOffers();
                 shot("merchant");
-                var original=screen.getMenu().getOffers();
                 press(67);
                 if (mc.screen==screen) throw new AssertionError("no picker");
                 next();
@@ -88,6 +114,10 @@ public class Smoke {
                 box.setValue("farmersdelight");
                 button("farmersdelight").onPress();
                 button("最低等级").onPress();
+                if(!priceBox().getValue().isEmpty()) throw new AssertionError("default price");
+                priceBox().setValue("10");
+                priceBox().setValue("-1");
+                if(!priceBox().getValue().equals("10")) throw new AssertionError("negative price");
                 next();
             } else if (phase==4 && age==10) {
                 shot("picker");
@@ -99,7 +129,7 @@ public class Smoke {
                 screen.getMenu().getSlot(0).set(new ItemStack(Items.EMERALD));
                 press(67); button("开始");
                 screen.getMenu().getSlot(0).set(ItemStack.EMPTY);
-                press(67); button("停止"); press(67);
+                checkPrice();
                 next();
             } else if (phase==5 && age==18) {
                 if(screen.getMenu().getOffers()==last) throw new AssertionError("no response");
@@ -116,8 +146,9 @@ public class Smoke {
                        .getHolder(ResourceLocation.parse("farmersdelight:backstabbing")).orElseThrow();
                 for (var o : offers) {
                     var stored=o.getResult().get(DataComponents.STORED_ENCHANTMENTS);
-                    if(stored!=null && stored.getLevel(ench)>=2) {
-                        System.out.println("BOOK_FOUND "+stored+" rolls "+rolls);
+                    if(stored!=null && stored.getLevel(ench)>=2 && o.getCostA().is(Items.EMERALD)
+                            && o.getCostA().getCount()<=10) {
+                        System.out.println("BOOK_FOUND "+stored+" price "+o.getCostA().getCount()+" rolls "+rolls);
                         next();break;
                     }
                 }
@@ -131,6 +162,9 @@ public class Smoke {
                 if(last!=screen.getMenu().getOffers()) throw new AssertionError("rerolled initial match");
                 button("开始");
                 button("选书").onPress();
+                if(!priceBox().getValue().equals("10")) throw new AssertionError("lost price");
+                button("清除限价").onPress();
+                if(!priceBox().getValue().isEmpty()) throw new AssertionError("clear price");
                 EditBox box=(EditBox)mc.screen.children().stream().filter(EditBox.class::isInstance).findFirst().orElseThrow();
                 box.setValue("minecraft:mending");
                 button("minecraft").onPress();

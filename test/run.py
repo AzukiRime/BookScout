@@ -11,7 +11,7 @@ mods.mkdir(parents=True,exist_ok=True)
 (test / "config/bookscout.properties").unlink(missing_ok=True)
 for dep in ["Retraining-*.jar","FarmersDelight-*.jar","jei-*.jar"]:
     shutil.copy2(next((game/"mods").glob(dep)),mods)
-shutil.copy2(target,mods)
+shutil.copy2(target,mods/"bookscout.jar")
 harness = mods / "smoke.jar"
 compile_java([root / "test/Smoke.java"], harness)
 with zipfile.ZipFile(harness,"a",zipfile.ZIP_DEFLATED) as z:

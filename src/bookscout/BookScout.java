@@ -17,7 +17,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.inventory.MerchantMenu;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.trading.MerchantOffer;
 import net.minecraft.world.item.trading.MerchantOffers;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
@@ -42,6 +44,7 @@ public final class BookScout {
     private final Path config = FMLPaths.CONFIGDIR.get().resolve("bookscout.properties");
     private ResourceLocation selected;
     private int minimum = 1;
+    private int maxEmeralds; // 0 keeps the original, unrestricted matching behavior.
     private MerchantScreen screen;
     private Holder.Reference<Enchantment> target;
     private Button select, toggle;
@@ -66,6 +69,7 @@ public final class BookScout {
                 p.load(reader);
                 minimum = Math.clamp(Integer.parseInt(p.getProperty("minimum", "1")), 1, 255);
                 selected = ResourceLocation.tryParse(p.getProperty("target", ""));
+                maxEmeralds = Math.clamp(Integer.parseInt(p.getProperty("maxEmeralds", "0")), 0, 9999);
             } catch (IOException | IllegalArgumentException ex) {
                 com.mojang.logging.LogUtils.getLogger().warn("Cannot read BookScout settings", ex);
             }
@@ -97,9 +101,10 @@ public final class BookScout {
 
     private void updateLabel() {
         String name = target == null ? "选择附魔书" : target.value().description().getString() + " ≥ " + minimum;
-        select.setMessage(Component.literal(target == null ? name : "选书  ·  " + name));
+        String price = maxEmeralds == 0 ? "" : "  ·  ≤" + maxEmeralds + " 绿宝石";
+        select.setMessage(Component.literal(target == null ? name : "选书  ·  " + name + price));
         select.setTooltip(Tooltip.create(Component.literal(target == null ? "搜索原版和模组附魔" :
-                name + "\n" + selected + "\n点击更换目标或最低等级")));
+                name + price + "\n" + selected + "\n点击更改附魔、最低等级或价格上限")));
     }
 
     private void updateButton() {
@@ -123,15 +128,17 @@ public final class BookScout {
 
     private void openPicker() {
         if (active || sentFor != null) return;
-        Minecraft.getInstance().pushGuiLayer(new Picker(registry(), target, minimum, (choice, level, start) -> {
+        Minecraft.getInstance().pushGuiLayer(new Picker(registry(), target, minimum, maxEmeralds, (choice, level, price, start) -> {
             target = choice;
             selected = choice.key().location();
             minimum = level;
+            maxEmeralds = price;
             if (!timedOut) status = null;
             updateLabel();
             Properties p = new Properties();
             p.setProperty("target", selected.toString());
             p.setProperty("minimum", Integer.toString(minimum));
+            p.setProperty("maxEmeralds", Integer.toString(maxEmeralds));
             try (var writer = Files.newBufferedWriter(config)) {
                 p.store(writer, "BookScout");
             } catch (IOException ex) {
@@ -207,6 +214,13 @@ public final class BookScout {
         if (mc.screen == screen && (active || sentFor != null)) step();
     }
 
+    private static int emeraldCost(MerchantOffer trade) {
+        // getCostA includes discounts and demand. Modded trades may charge in either slot.
+        var a = trade.getCostA();
+        var b = trade.getCostB();
+        return (a.is(Items.EMERALD) ? a.getCount() : 0) + (b.is(Items.EMERALD) ? b.getCount() : 0);
+    }
+
     private void step() {
         MerchantMenu menu = screen.getMenu();
         MerchantOffers offers = menu.getOffers();
@@ -232,7 +246,10 @@ public final class BookScout {
         for (var trade : offers) {
             var stored = trade.getResult().get(DataComponents.STORED_ENCHANTMENTS);
             if (stored == null || stored.getLevel(target) < minimum) continue;
+            int price = emeraldCost(trade);
+            if (maxEmeralds > 0 && (price == 0 || price > maxEmeralds)) continue;
             stop("§a找到 " + target.value().description().getString() + " " + stored.getLevel(target)
+                    + (price > 0 ? "，" + price + " 颗绿宝石" : "")
                     + "，刷新 " + count + " 次");
             Minecraft.getInstance().player.playSound(SoundEvents.PLAYER_LEVELUP, 0.55f, 1.25f);
             return;

@@ -12,7 +12,7 @@ game = Path(instance).expanduser().resolve()
 mc = game.parents[1]
 lib = mc / "libraries"
 meta = json.loads((game / (game.name + ".json")).read_text(encoding="utf-8-sig"))
-target = root / "BookScout-1.0.0-neoforge-1.21.1.jar"
+target = root / "BookScout-1.1.0-neoforge-1.21.1.jar"
 
 def libraries():
     result = {}
